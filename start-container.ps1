@@ -4,11 +4,11 @@
     Starts the OpenCode web container with security hardening.
 .DESCRIPTION
     Creates and starts a Docker container from the opencode-web image.
-    Mounts your projects directory to /workspace, maps port 4096,
+    Mounts your projects directory to /workspace, maps port 9090,
     and applies security-hardening flags (no capabilities, no-new-privileges, etc.)
 .EXAMPLE
     .\start-container.ps1
-    # Starts container with defaults: port 4096, password 'opencodePasscode123456789$'
+    # Starts container with defaults: port 9090, password 'opencodePasscode123456789$'
 
     .\start-container.ps1 -HostPort 8080 -OpenCodeServerPassword 'mypassword'
     # Custom port and password
@@ -33,10 +33,13 @@ param(
     [string]$ImageName                = $(if ($env:IMAGE_NAME)        { $env:IMAGE_NAME }        else { 'opencode-web' }),
     [string]$ImageTag                 = $(if ($env:IMAGE_TAG)         { $env:IMAGE_TAG }         else { 'latest' }),
     [string]$ContainerName            = $(if ($env:CONTAINER_NAME)    { $env:CONTAINER_NAME }    else { 'opencode-web' }),
-    [int]$HostPort                    = $(if ($env:HOST_PORT)         { [int]$env:HOST_PORT }     else { 4096 }),
-    [int]$ContainerPort               = $(if ($env:CONTAINER_PORT)    { [int]$env:CONTAINER_PORT } else { 4096 }),
+    [int]$HostPort                    = $(if ($env:HOST_PORT)         { [int]$env:HOST_PORT }     else { 9090 }),
+    [int]$ContainerPort               = $(if ($env:CONTAINER_PORT)    { [int]$env:CONTAINER_PORT } else { 9090 }),
     [string]$OpenCodeServerPassword   = $(if ($env:OPENCODE_SERVER_PASSWORD) { $env:OPENCODE_SERVER_PASSWORD } else { 'opencodePasscode123456789$' }),
-    [string]$ProjectsDir              = $(if ($env:PROJECTS_DIR)      { $env:PROJECTS_DIR }      else { $null })
+    [string]$ProjectsDir              = $(if ($env:PROJECTS_DIR)      { $env:PROJECTS_DIR }      else { $null }),
+    [string]$LogLevel                 = $(if ($env:OPENCODE_LOG_LEVEL) { $env:OPENCODE_LOG_LEVEL } else { 'INFO' }),
+    [string]$MemoryLimit              = $(if ($env:MEMORY_LIMIT)      { $env:MEMORY_LIMIT }      else { '16g' }),
+    [int]$PidsLimit                   = $(if ($env:PIDS_LIMIT)        { [int]$env:PIDS_LIMIT }    else { 512 })
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,7 +68,10 @@ try {
     exit 1
 }
 
-# ---- Stop & remove existing container ----
+# ---- Stop the existing container first ----
+# Stopping lets the wrapper flush its exit diagnostics into 'docker logs'
+# before we snapshot them below.
+$exists = docker ps -aq -f "name=^$ContainerName$" 2>$null
 $running = docker ps -q -f "name=^$ContainerName$" 2>$null
 if ($running -and $running.Trim()) {
     Write-Host '==> Stopping existing container: ' -NoNewline
@@ -73,7 +79,21 @@ if ($running -and $running.Trim()) {
     docker stop "$ContainerName" | Out-Null
 }
 
-$exists = docker ps -aq -f "name=^$ContainerName$" 2>$null
+# ---- Preserve logs from the previous run before removing the container ----
+# docker rm discards 'docker logs' and the container state, which is exactly the
+# evidence needed to debug a crash. Dump it to ./logs/<timestamp>/ first.
+if ($exists -and $exists.Trim()) {
+    $Stamp   = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $LogDir  = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "logs\$Stamp"
+    New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+    Write-Host '==> Preserving logs from previous run: ' -NoNewline
+    Write-Host "$LogDir" -ForegroundColor Yellow
+    docker inspect "$ContainerName" 2>$null | Out-File -Encoding utf8 (Join-Path $LogDir 'inspect.json')
+    docker logs "$ContainerName" --timestamps 2>&1 | Out-File -Encoding utf8 (Join-Path $LogDir 'docker-logs.txt')
+    docker cp "${ContainerName}:/home/opencode/.local/share/opencode/log" (Join-Path $LogDir 'opencode-log') 2>$null
+}
+
+# ---- Remove the existing container ----
 if ($exists -and $exists.Trim()) {
     Write-Host '==> Removing existing container: ' -NoNewline
     Write-Host "$ContainerName" -ForegroundColor Yellow
@@ -87,16 +107,22 @@ $dockerArgs = @(
     '',
     '-p', "${HostPort}:${ContainerPort}",
     '',
-    # --- Security hardening ---
+    # --- Security hardening & resource limits ---
     '--security-opt', 'no-new-privileges:true',
     '--cap-drop=ALL',
-    '--pids-limit=200',
-    '--memory=4g',
+    '--pids-limit', "$PidsLimit",
+    '--memory', "$MemoryLimit",
+    '--memory-swap', "$MemoryLimit",
     '--ulimit', 'nofile=65536:65536',
     '--restart=no',
     '',
+    # --- Log rotation: keep crash output without letting logs grow unbounded ---
+    '--log-driver', 'json-file',
+    '--log-opt', 'max-size=20m',
+    '--log-opt', 'max-file=3',
+    '',
     # --- Writable tmpfs for /tmp (noexec, nosuid prevents execution from tmp) ---
-    '--tmpfs', '/tmp:rw,noexec,nosuid,size=200m',
+    '--tmpfs', '/tmp:rw,noexec,nosuid,size=512m',
     '',
     # --- Volume mounts ---
     # Projects directory: bind-mount so agents can read/write project files
@@ -111,7 +137,7 @@ $dockerArgs = @(
     '-e', "OPENCODE_SERVER_PASSWORD=$OpenCodeServerPassword",
     '-e', "OPENCODE_HOSTNAME=0.0.0.0",
     '-e', "OPENCODE_PORT=$ContainerPort",
-    '-e', "OPENCODE_LOG_LEVEL=INFO",
+    '-e', "OPENCODE_LOG_LEVEL=$LogLevel",
     '',
     "${ImageName}:${ImageTag}"
 )
@@ -145,6 +171,8 @@ Write-Host 'opencode' -ForegroundColor Gray
 Write-Host ''
 Write-Host '    Logs:     ' -NoNewline
 Write-Host "docker logs -f $ContainerName" -ForegroundColor Gray
+Write-Host '    Postmortem: ' -NoNewline
+Write-Host ".\postmortem.ps1" -ForegroundColor Gray
 Write-Host '    Stop:     ' -NoNewline
 Write-Host "docker stop $ContainerName" -ForegroundColor Gray
 Write-Host '    Remove:   ' -NoNewline

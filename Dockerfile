@@ -5,12 +5,19 @@ LABEL org.opencontainers.image.description="Docker image for running OpenCode we
 LABEL org.opencontainers.image.source="https://opencode.ai"
 LABEL org.opencontainers.image.documentation="https://opencode.ai/docs/web"
 
+# Base tooling plus fonts for headless browser rendering. Chromium's own
+# shared-library dependencies are installed by Playwright's own installer
+# (playwright install --with-deps) further down, which knows the correct
+# package names for the base distro.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     git \
     curl \
     ca-certificates \
     tini \
+    fonts-liberation \
+    fonts-noto-color-emoji \
+    fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsSL https://opencode.ai/install | bash && \
@@ -31,20 +38,40 @@ RUN mkdir -p /workspace \
     /home/opencode/.config/opencode \
     /home/opencode/.local/share/opencode \
     /home/opencode/.cache \
+    /home/opencode/.cache/ms-playwright \
     && chown -R opencode:opencode /home/opencode /workspace
+
+# Pre-install the Playwright test runner (@playwright/test bundles the
+# playwright + playwright-core CLI, so `npx playwright ...` and
+# `npx playwright test` both work) plus Chromium and its system libraries, so
+# agents can drive a real browser without needing root or sudo at runtime.
+# @axe-core/playwright is a normal project dependency: it resolves from the
+# project's node_modules (peer: playwright-core >= 1.0.0, satisfied by 1.66).
+# Deliberately not on a named volume: the browsers must match the installed
+# playwright version, and a stale volume would silently break that.
+# HOME is set explicitly: the build stage runs as root, and the browser cache
+# must land under /home/opencode, not /root.
+ENV PLAYWRIGHT_BROWSERS_PATH=/home/opencode/.cache/ms-playwright
+RUN npm install -g @playwright/test@1.66.0 && \
+    HOME=/home/opencode playwright install --with-deps chromium && \
+    chown -R opencode:opencode /home/opencode/.cache/ms-playwright && \
+    npm cache clean --force && \
+    rm -rf /var/lib/apt/lists/*
 
 USER opencode
 
 ENV HOME=/home/opencode \
     NPM_CONFIG_CACHE=/home/opencode/.npm/_cacache \
-    NODE_ENV=production \
     BROWSER= \
     PATH=/usr/local/bin:/usr/bin:/bin
 
 WORKDIR /workspace
 
+COPY opencode-run.sh /usr/local/bin/opencode-run.sh
+#RUN chmod 755 /usr/local/bin/opencode-run.sh
+
 ENTRYPOINT ["tini", "--"]
 
-EXPOSE 4096
+EXPOSE 9090
 
-CMD ["opencode", "web", "--hostname", "0.0.0.0", "--port", "4096"]
+CMD ["opencode-run.sh"]
