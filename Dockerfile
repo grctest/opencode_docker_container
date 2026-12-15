@@ -58,6 +58,11 @@ RUN npm install -g @playwright/test@1.66.0 && \
     npm cache clean --force && \
     rm -rf /var/lib/apt/lists/*
 
+# lat.md (https://github.com/vercel-labs/lat.md): knowledge-graph CLI for
+# agents. Installed globally so `lat` is on PATH for the opencode user.
+RUN npm install -g lat.md && \
+    npm cache clean --force
+
 USER opencode
 
 ENV HOME=/home/opencode \
