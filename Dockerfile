@@ -63,6 +63,10 @@ RUN npm install -g @playwright/test@1.66.0 && \
 RUN npm install -g lat.md && \
     npm cache clean --force
 
+# Godot MCP server: lets opencode talk to a running Godot editor/engine.
+RUN npm install -g @npgamedev/godot-mcp-server && \
+    npm cache clean --force
+
 USER opencode
 
 ENV HOME=/home/opencode \
