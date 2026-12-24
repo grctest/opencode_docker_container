@@ -9,11 +9,11 @@ LOG_DIR="${HOME}/.local/share/opencode/log"
 CONSOLE_LOG="${LOG_DIR}/console.log"
 mkdir -p "$LOG_DIR"
 
-opencode web --hostname "${OPENCODE_HOSTNAME:-0.0.0.0}" --port "${OPENCODE_PORT:-9090}" \
+opencode serve --hostname "${OPENCODE_HOSTNAME:-0.0.0.0}" --port "${OPENCODE_PORT:-9090}" \
     >>"$CONSOLE_LOG" 2>&1 &
 pid=$!
 
-echo "opencode web started (pid ${pid}); console output -> ${CONSOLE_LOG}" >&2
+echo "opencode serve started (pid ${pid}); console output -> ${CONSOLE_LOG}" >&2
 
 # Forward docker stop's signal to the child so tini/shutdown work as expected.
 trap 'kill -TERM "$pid" 2>/dev/null' TERM INT

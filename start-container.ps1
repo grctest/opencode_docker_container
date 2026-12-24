@@ -38,8 +38,8 @@ param(
     [string]$OpenCodeServerPassword   = $(if ($env:OPENCODE_SERVER_PASSWORD) { $env:OPENCODE_SERVER_PASSWORD } else { 'opencodePasscode123456789$' }),
     [string]$ProjectsDir              = $(if ($env:PROJECTS_DIR)      { $env:PROJECTS_DIR }      else { $null }),
     [string]$LogLevel                 = $(if ($env:OPENCODE_LOG_LEVEL) { $env:OPENCODE_LOG_LEVEL } else { 'INFO' }),
-    [string]$MemoryLimit              = $(if ($env:MEMORY_LIMIT)      { $env:MEMORY_LIMIT }      else { '16g' }),
-    [int]$PidsLimit                   = $(if ($env:PIDS_LIMIT)        { [int]$env:PIDS_LIMIT }    else { 512 })
+    [string]$MemoryLimit              = $(if ($env:MEMORY_LIMIT)      { $env:MEMORY_LIMIT }      else { '30g' }),
+    [int]$PidsLimit                   = $(if ($env:PIDS_LIMIT)        { [int]$env:PIDS_LIMIT }    else { 2048 })
 )
 
 $ErrorActionPreference = 'Stop'
@@ -82,16 +82,16 @@ if ($running -and $running.Trim()) {
 # ---- Preserve logs from the previous run before removing the container ----
 # docker rm discards 'docker logs' and the container state, which is exactly the
 # evidence needed to debug a crash. Dump it to ./logs/<timestamp>/ first.
-if ($exists -and $exists.Trim()) {
-    $Stamp   = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $LogDir  = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "logs\$Stamp"
-    New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
-    Write-Host '==> Preserving logs from previous run: ' -NoNewline
-    Write-Host "$LogDir" -ForegroundColor Yellow
-    docker inspect "$ContainerName" 2>$null | Out-File -Encoding utf8 (Join-Path $LogDir 'inspect.json')
-    docker logs "$ContainerName" --timestamps 2>&1 | Out-File -Encoding utf8 (Join-Path $LogDir 'docker-logs.txt')
-    docker cp "${ContainerName}:/home/opencode/.local/share/opencode/log" (Join-Path $LogDir 'opencode-log') 2>$null
-}
+#if ($exists -and $exists.Trim()) {
+#    $Stamp   = Get-Date -Format 'yyyyMMdd-HHmmss'
+#    $LogDir  = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "logs\$Stamp"
+#    New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+#    Write-Host '==> Preserving logs from previous run: ' -NoNewline
+#    Write-Host "$LogDir" -ForegroundColor Yellow
+#    docker inspect "$ContainerName" 2>$null | Out-File -Encoding utf8 (Join-Path $LogDir 'inspect.json')
+    #docker logs "$ContainerName" --timestamps 2>&1 | Out-File -Encoding utf8 (Join-Path $LogDir 'docker-logs.txt')
+    #docker cp "${ContainerName}:/home/opencode/.local/share/opencode/log" (Join-Path $LogDir 'opencode-log') 2>$null
+#}
 
 # ---- Remove the existing container ----
 if ($exists -and $exists.Trim()) {
@@ -106,10 +106,11 @@ $dockerArgs = @(
     '--name', "$ContainerName",
     '',
     '-p', "${HostPort}:${ContainerPort}",
+    '-p', "9091:37851", # second port for agentastic
     '',
     # --- Security hardening & resource limits ---
-    '--security-opt', 'no-new-privileges:true',
     '--cap-drop=ALL',
+    '--security-opt', 'seccomp=unconfined',
     '--pids-limit', "$PidsLimit",
     '--memory', "$MemoryLimit",
     '--memory-swap', "$MemoryLimit",
@@ -117,12 +118,12 @@ $dockerArgs = @(
     '--restart=no',
     '',
     # --- Log rotation: keep crash output without letting logs grow unbounded ---
-    '--log-driver', 'json-file',
-    '--log-opt', 'max-size=20m',
-    '--log-opt', 'max-file=3',
-    '',
+    #'--log-driver', 'json-file',
+    #'--log-opt', 'max-size=20m',
+    #'--log-opt', 'max-file=3',
+    #'',
     # --- Writable tmpfs for /tmp (noexec, nosuid prevents execution from tmp) ---
-    '--tmpfs', '/tmp:rw,noexec,nosuid,size=512m',
+    '--tmpfs', '/tmp:rw,noexec,nosuid,size=10g',
     '',
     # --- Volume mounts ---
     # Projects directory: bind-mount so agents can read/write project files
@@ -169,10 +170,10 @@ Write-Host "http://localhost:$HostPort" -ForegroundColor Cyan
 Write-Host '    Username: ' -NoNewline
 Write-Host 'opencode' -ForegroundColor Gray
 Write-Host ''
-Write-Host '    Logs:     ' -NoNewline
-Write-Host "docker logs -f $ContainerName" -ForegroundColor Gray
-Write-Host '    Postmortem: ' -NoNewline
-Write-Host ".\postmortem.ps1" -ForegroundColor Gray
+#Write-Host '    Logs:     ' -NoNewline
+#Write-Host "docker logs -f $ContainerName" -ForegroundColor Gray
+#Write-Host '    Postmortem: ' -NoNewline
+#Write-Host ".\postmortem.ps1" -ForegroundColor Gray
 Write-Host '    Stop:     ' -NoNewline
 Write-Host "docker stop $ContainerName" -ForegroundColor Gray
 Write-Host '    Remove:   ' -NoNewline
